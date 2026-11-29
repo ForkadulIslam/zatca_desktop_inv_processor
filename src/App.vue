@@ -312,29 +312,161 @@
             </div>
           </div>
 
-          <!-- VAT Included Price Checkbox -->
-          <div class="bg-slate-950/70 border border-slate-800 hover:border-slate-700/80 rounded-xl p-3.5 transition">
-            <label class="flex items-start gap-3 cursor-pointer select-none">
-              <input
-                v-model="vatIncludedPrice"
-                type="checkbox"
-                class="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-slate-900 transition cursor-pointer"
-              />
-              <div class="flex-1">
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-semibold text-slate-200">Vat included price</span>
-                  <span
-                    v-if="vatIncludedPrice"
-                    class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20"
-                  >
-                    Deduct 15% VAT on Verify
-                  </span>
-                </div>
-                <p class="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                  Enable if unit prices in <strong class="text-slate-300 font-mono">{{ tableName }}</strong> (Munitprice) already include 15% VAT. When checked, the application will recalculate the price by deducting 15% VAT before sending the payload to ZATCA.
-                </p>
+          <!-- ═══════════════════════════════════════════════════════════════
+               COLUMN MAPPING SECTION
+               Required before invoices can be fetched or sent to ZATCA
+          ════════════════════════════════════════════════════════════════ -->
+          <div class="space-y-4 bg-slate-950/60 border border-slate-700/60 rounded-2xl p-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Column Mapping</h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">Required for invoice fetch &amp; ZATCA submission</p>
               </div>
-            </label>
+              <!-- Load / Refresh columns button -->
+              <button
+                type="button"
+                @click="loadTableColumns"
+                :disabled="isLoadingColumns || !connectionString.trim() || !tableName.trim()"
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 disabled:opacity-50 transition cursor-pointer"
+                title="Load column names from the configured table"
+              >
+                <svg v-if="isLoadingColumns" class="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path>
+                </svg>
+                <span>{{ isLoadingColumns ? 'Loading...' : availableColumns.length ? '🔄 Reload Columns' : '📋 Load Columns' }}</span>
+              </button>
+            </div>
+
+            <!-- Column load error -->
+            <div v-if="columnLoadError" class="text-[11px] text-red-400 flex items-center gap-1.5">
+              <span>⚠️</span><span>{{ columnLoadError }}</span>
+            </div>
+
+            <!-- Ready state badge -->
+            <div
+              v-if="columnMappingReady"
+              class="flex items-center gap-2 text-[11px] text-emerald-400 font-semibold"
+            >
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              Column mapping complete — invoices can be fetched
+            </div>
+            <div
+              v-else
+              class="flex items-center gap-2 text-[11px] text-amber-400 font-semibold"
+            >
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              Incomplete — configure all fields below
+            </div>
+
+            <!-- VAT Included Price — 3-way select -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                VAT Included in Unit Price?
+                <span class="text-red-400 ml-0.5">*</span>
+              </label>
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="opt in [{ label: '— Not Set', value: null, cls: 'border-slate-600 text-slate-400' }, { label: '✓ Yes (Included)', value: true, cls: 'border-emerald-500/60 text-emerald-400' }, { label: '✗ No (Excluded)', value: false, cls: 'border-blue-500/60 text-blue-400' }]"
+                  :key="String(opt.value)"
+                  type="button"
+                  @click="vatIncludedPrice = opt.value"
+                  :class="[
+                    'py-2 px-2 rounded-lg text-[11px] font-semibold border transition cursor-pointer',
+                    vatIncludedPrice === opt.value
+                      ? `${opt.cls} bg-slate-800 ring-1 ring-offset-0 ring-current`
+                      : 'border-slate-700 text-slate-500 bg-slate-900/50 hover:border-slate-600'
+                  ]"
+                >{{ opt.label }}</button>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">
+                If <strong class="text-slate-300">Yes</strong>, the app deducts 15% VAT from the unit price before sending to ZATCA (Net = Price ÷ 1.15).
+              </p>
+            </div>
+
+            <!-- Unit Price Column -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Unit Price Column
+                <span class="text-red-400 ml-0.5">*</span>
+                <span class="ml-1 text-slate-600 font-normal normal-case">(e.g. Munitprice)</span>
+              </label>
+              <div class="relative">
+                <select
+                  v-if="availableColumns.length"
+                  v-model="unitPriceColumn"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500 transition appearance-none cursor-pointer"
+                >
+                  <option :value="null">— Select column —</option>
+                  <option v-for="col in availableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
+                    {{ col.COLUMN_NAME }} ({{ col.DATA_TYPE }})
+                  </option>
+                </select>
+                <input
+                  v-else
+                  v-model="unitPriceColumn"
+                  type="text"
+                  placeholder="e.g. Munitprice"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition"
+                />
+              </div>
+            </div>
+
+            <!-- Sale Quantity Column -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Sale Quantity Column
+                <span class="text-red-400 ml-0.5">*</span>
+                <span class="ml-1 text-slate-600 font-normal normal-case">(e.g. Outqty or Msaleqty)</span>
+              </label>
+              <div class="relative">
+                <select
+                  v-if="availableColumns.length"
+                  v-model="saleQuantityColumn"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500 transition appearance-none cursor-pointer"
+                >
+                  <option :value="null">— Select column —</option>
+                  <option v-for="col in availableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
+                    {{ col.COLUMN_NAME }} ({{ col.DATA_TYPE }})
+                  </option>
+                </select>
+                <input
+                  v-else
+                  v-model="saleQuantityColumn"
+                  type="text"
+                  placeholder="e.g. Outqty"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition"
+                />
+              </div>
+            </div>
+
+            <!-- Return Quantity Column -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Return Quantity Column
+                <span class="text-red-400 ml-0.5">*</span>
+                <span class="ml-1 text-slate-600 font-normal normal-case">(e.g. Inqty or Mretqty)</span>
+              </label>
+              <div class="relative">
+                <select
+                  v-if="availableColumns.length"
+                  v-model="returnQuantityColumn"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500 transition appearance-none cursor-pointer"
+                >
+                  <option :value="null">— Select column —</option>
+                  <option v-for="col in availableColumns" :key="col.COLUMN_NAME" :value="col.COLUMN_NAME">
+                    {{ col.COLUMN_NAME }} ({{ col.DATA_TYPE }})
+                  </option>
+                </select>
+                <input
+                  v-else
+                  v-model="returnQuantityColumn"
+                  type="text"
+                  placeholder="e.g. Inqty"
+                  class="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition"
+                />
+              </div>
+            </div>
           </div>
 
           <!-- Error Alert Banner -->
@@ -1158,7 +1290,12 @@ const DEFAULT_CONFIG = {
   tableName: "masterTrx",
   zatcaApiBase: "http://10.172.105.65:8000/api",
   zatcaEndpoint: "http://10.172.105.65:8000/api/zatca/issue-invoice",
-  vatIncludedPrice: false,
+  // null = not set (blocks invoice fetch & ZATCA), true = VAT included, false = VAT excluded
+  vatIncludedPrice: null,
+  // Column mapping — null means not configured (blocks invoice fetch & ZATCA submission)
+  unitPriceColumn: null,
+  saleQuantityColumn: null,
+  returnQuantityColumn: null,
   branchProductKey: "",
   unitId: null,
   branchInfo: null
@@ -1168,7 +1305,10 @@ const DEFAULT_CONFIG = {
 const connectionString = ref(DEFAULT_CONFIG.connectionString);
 const tableName = ref(DEFAULT_CONFIG.tableName);
 const zatcaEndpoint = ref(DEFAULT_CONFIG.zatcaEndpoint);
-const vatIncludedPrice = ref(DEFAULT_CONFIG.vatIncludedPrice);
+const vatIncludedPrice = ref(DEFAULT_CONFIG.vatIncludedPrice); // null | true | false
+const unitPriceColumn = ref(DEFAULT_CONFIG.unitPriceColumn);       // null until configured
+const saleQuantityColumn = ref(DEFAULT_CONFIG.saleQuantityColumn);  // null until configured
+const returnQuantityColumn = ref(DEFAULT_CONFIG.returnQuantityColumn); // null until configured
 const branchProductKey = ref(DEFAULT_CONFIG.branchProductKey);
 const unitId = ref(DEFAULT_CONFIG.unitId);
 const branchInfo = ref(DEFAULT_CONFIG.branchInfo);
@@ -1182,6 +1322,19 @@ const activeDbName = ref('');
 const isConnecting = ref(false);
 const isConnected = ref(false);
 const connectionError = ref('');
+
+// Column picker state
+const availableColumns = ref([]); // [{ COLUMN_NAME, DATA_TYPE }]
+const isLoadingColumns = ref(false);
+const columnLoadError = ref('');
+
+// Guard: all 4 mapping fields must be explicitly set before fetch/ZATCA are allowed
+const columnMappingReady = computed(() =>
+  vatIncludedPrice.value !== null &&
+  unitPriceColumn.value !== null && unitPriceColumn.value !== '' &&
+  saleQuantityColumn.value !== null && saleQuantityColumn.value !== '' &&
+  returnQuantityColumn.value !== null && returnQuantityColumn.value !== ''
+);
 
 // Batch Verification State
 const isVerifyingAll = ref(false);
@@ -1207,7 +1360,10 @@ function buildPersistableConfig() {
     connectionString: String(connectionString.value || ''),
     tableName: String(tableName.value || ''),
     zatcaEndpoint: resolveZatcaEndpoint(zatcaEndpoint.value),
-    vatIncludedPrice: Boolean(vatIncludedPrice.value),
+    vatIncludedPrice: vatIncludedPrice.value, // keep as null | true | false
+    unitPriceColumn: unitPriceColumn.value || null,
+    saleQuantityColumn: saleQuantityColumn.value || null,
+    returnQuantityColumn: returnQuantityColumn.value || null,
     branchProductKey: String(branchProductKey.value || ''),
     unitId: toPlainData(unitId.value ?? null),
     branchInfo: toPlainData(branchInfo.value ?? null)
@@ -1331,11 +1487,16 @@ function resetToDefault() {
   tableName.value = DEFAULT_CONFIG.tableName;
   zatcaEndpoint.value = DEFAULT_CONFIG.zatcaEndpoint;
   vatIncludedPrice.value = DEFAULT_CONFIG.vatIncludedPrice;
+  unitPriceColumn.value = DEFAULT_CONFIG.unitPriceColumn;
+  saleQuantityColumn.value = DEFAULT_CONFIG.saleQuantityColumn;
+  returnQuantityColumn.value = DEFAULT_CONFIG.returnQuantityColumn;
   branchProductKey.value = DEFAULT_CONFIG.branchProductKey;
   unitId.value = DEFAULT_CONFIG.unitId;
   branchInfo.value = DEFAULT_CONFIG.branchInfo;
   branchError.value = '';
   branchMatchMsg.value = '';
+  availableColumns.value = [];
+  columnLoadError.value = '';
 }
 
 // Saves configuration to disk without testing connection
@@ -1368,6 +1529,31 @@ async function handleSaveConfigOnly() {
 function openConfigFolder() {
   if (window.electronAPI?.openConfigFolder) {
     window.electronAPI.openConfigFolder();
+  }
+}
+
+/**
+ * Loads column names from the configured table so the user can pick them in dropdowns.
+ * Called automatically after a successful connection test.
+ */
+async function loadTableColumns() {
+  if (!window.electronAPI?.getTableColumns || !connectionString.value || !tableName.value) return;
+  isLoadingColumns.value = true;
+  columnLoadError.value = '';
+  try {
+    const res = await window.electronAPI.getTableColumns({
+      connString: connectionString.value,
+      tableName: tableName.value
+    });
+    if (res.success) {
+      availableColumns.value = res.columns || [];
+    } else {
+      columnLoadError.value = res.error || 'Failed to load table columns.';
+    }
+  } catch (err) {
+    columnLoadError.value = err.message;
+  } finally {
+    isLoadingColumns.value = false;
   }
 }
 
@@ -1454,18 +1640,24 @@ async function verifySingleInvoice(inv, type) {
     throw new Error('Invalid invoice document');
   }
 
+  // Guard: column mapping must be complete before any ZATCA submission
+  if (!columnMappingReady.value) {
+    throw new Error('Column mapping is incomplete. Configure VAT flag, Unit Price Column, Sale Quantity Column, and Return Quantity Column in Connection Settings before verifying invoices.');
+  }
+
   const docnum = inv.Mdocnum;
   const docType = String(type || inv.Mdoctype || '').trim().toUpperCase();
   const isReturn = docType === 'RET';
 
-  // 1. Fetch line items for this Mdocnum and docType from MasterTrx
-  // Selects Mitemname, Outqty/Msaleqty, Inqty/Mretqty, Munitprice, Mdoctype, Mrefnumber, Des, remarks, TrxDate, TrxTime, TrxYear
+  // 1. Fetch line items using explicitly configured column names
   const itemsRes = await window.electronAPI.getInvoiceItems({
     docnum,
     docType,
     connString: connectionString.value,
     tableName: tableName.value,
-    vatIncludedPrice: vatIncludedPrice.value
+    unitPriceColumn: unitPriceColumn.value,
+    saleQuantityColumn: saleQuantityColumn.value,
+    returnQuantityColumn: returnQuantityColumn.value
   });
 
   if (!itemsRes.success || !itemsRes.rows || itemsRes.rows.length === 0) {
@@ -1487,22 +1679,33 @@ async function verifySingleInvoice(inv, type) {
   const cleanDoc = String(docnum).trim();
   const formattedDoc = cleanDoc.length < 5 ? cleanDoc.padStart(5, '0') : cleanDoc;
 
-  // 3. Format items: name, quantity (Outqty/Msaleqty for sales, Inqty/Mretqty for returns), price, vat_percent=0.15
+  // 3. Format items using aliased column names (SaleQty, ReturnQty, UnitPrice)
+  //    VAT deduction is applied here based on the vatIncludedPrice flag — NOT in SQL
   const items = effectiveRows.map((r) => {
-    const rawPrice = parseFloat(r.Munitprice) || 0;
-    // If "Vat included price" is checked, recalculate price by deducting 15% VAT: Net = Gross / 1.15
-    const price = vatIncludedPrice.value
-      ? Number((rawPrice / 1.15).toFixed(2))
+    const rawPrice = parseFloat(r.UnitPrice) || 0;
+    // If vatIncludedPrice is true: price in DB already includes 15% VAT → deduct it
+    // Using 4 decimal places for unit price to minimise rounding errors on multi-line invoices
+    const price = vatIncludedPrice.value === true
+      ? Number((rawPrice / 1.15).toFixed(4))
       : rawPrice;
 
-    const saleQty = parseFloat(r.Outqty !== undefined && r.Outqty !== null ? r.Outqty : r.Msaleqty) || 0;
-    const retQty = parseFloat(r.Inqty !== undefined && r.Inqty !== null ? r.Inqty : r.Mretqty) || 0;
+    const saleQty = parseFloat(r.SaleQty) || 0;
+    const retQty  = parseFloat(r.ReturnQty) || 0;
+    const qty = isReturn ? retQty || saleQty || 1 : saleQty || retQty || 1;
+
+    // ── Per-item VAT audit log ──────────────────────────────────────────────
+    console.log(
+      `  📦 Item: "${(r.Mitemname || 'Item').trim()}"  |  ` +
+      `DB [${unitPriceColumn.value}] = ${rawPrice}  →  ` +
+      (vatIncludedPrice.value === true
+        ? `Net price (÷1.15) = ${price}  [VAT DEDUCTED]`
+        : `Price used as-is = ${price}  [No VAT deduction]`) +
+      `  |  SaleQty=${saleQty}  ReturnQty=${retQty}  → UsedQty=${qty}`
+    );
 
     return {
       name: (r.Mitemname || 'Item').trim(),
-      quantity: isReturn
-        ? retQty || saleQty || 1
-        : saleQty || retQty || 1,
+      quantity: qty,
       price,
       vat_percent: 0.15
     };
@@ -1562,7 +1765,17 @@ async function verifySingleInvoice(inv, type) {
     };
   }
 
-  console.log(`🚀 [ZATCA] Sending ${isReturn ? 'credit note' : 'invoice'} payload for Doc #${docnum}:`, payload);
+  // ── Full payload audit log ───────────────────────────────────────────────
+  console.group(`🚀 [ZATCA] ${isReturn ? 'CREDIT NOTE' : 'INVOICE'} Payload — Doc #${docnum}`);
+  console.log('⚙️  Config:', {
+    vatIncludedPrice: vatIncludedPrice.value,
+    unitPriceColumn: unitPriceColumn.value,
+    saleQuantityColumn: saleQuantityColumn.value,
+    returnQuantityColumn: returnQuantityColumn.value
+  });
+  console.log('📦 Items (see per-item logs above):', JSON.parse(JSON.stringify(items)));
+  console.log('📤 Full payload:', JSON.parse(JSON.stringify(payload)));
+  console.groupEnd();
 
   // 5. Send to ZATCA Endpoint and update MasterTrx on success
   const res = await window.electronAPI.sendZatcaInvoice({
@@ -1743,15 +1956,23 @@ async function handleConnect() {
       isConnected.value = true;
       activeDbName.value = res.database || detectedDbName.value || 'Unimarine';
 
+      // Load table columns for the mapping dropdowns
+      await loadTableColumns();
+
       // Persist config
       const saveRes = await window.electronAPI.saveConfig(buildPersistableConfig());
       if (saveRes?.configFilePath) {
         configFilePath.value = saveRes.configFilePath;
       }
 
-      // Switch to invoices view and fetch
-      currentPage.value = 'invoices';
-      await fetchInvoices();
+      // Only navigate to invoices page if column mapping is complete
+      if (columnMappingReady.value) {
+        currentPage.value = 'invoices';
+        await fetchInvoices();
+      } else {
+        connectionError.value = '';
+        saveSuccessMsg.value = 'Connected successfully! Now configure the column mapping below before proceeding.';
+      }
     } else {
       isConnected.value = false;
       connectionError.value = res.error || 'Connection failed. Please check your SQL server and database name.';
@@ -1770,6 +1991,10 @@ async function handleConnect() {
 async function fetchInvoices() {
   if (!window.electronAPI?.getInvoices) {
     invoiceError.value = 'Database API is unavailable.';
+    return;
+  }
+  if (!columnMappingReady.value) {
+    invoiceError.value = 'Column mapping is incomplete. Go to Connection Settings and configure VAT flag, Unit Price Column, Sale Quantity Column, and Return Quantity Column before fetching invoices.';
     return;
   }
   invoices.value = [];
@@ -1853,7 +2078,10 @@ onMounted(async () => {
         if (cfg.connectionString) connectionString.value = cfg.connectionString;
         if (cfg.tableName) tableName.value = cfg.tableName;
         if (cfg.zatcaEndpoint) zatcaEndpoint.value = cfg.zatcaEndpoint;
-        if (cfg.vatIncludedPrice !== undefined) vatIncludedPrice.value = Boolean(cfg.vatIncludedPrice);
+        if (cfg.vatIncludedPrice !== undefined) vatIncludedPrice.value = cfg.vatIncludedPrice; // preserves null
+        if (cfg.unitPriceColumn !== undefined) unitPriceColumn.value = cfg.unitPriceColumn;
+        if (cfg.saleQuantityColumn !== undefined) saleQuantityColumn.value = cfg.saleQuantityColumn;
+        if (cfg.returnQuantityColumn !== undefined) returnQuantityColumn.value = cfg.returnQuantityColumn;
         if (cfg.branchProductKey !== undefined) branchProductKey.value = cfg.branchProductKey;
         if (cfg.unitId !== undefined) unitId.value = cfg.unitId;
         if (cfg.branchInfo !== undefined) branchInfo.value = cfg.branchInfo;
@@ -1871,8 +2099,12 @@ onMounted(async () => {
       if (res.success) {
         isConnected.value = true;
         activeDbName.value = res.database || detectedDbName.value || 'Unimarine';
-        currentPage.value = 'invoices';
-        fetchInvoices();
+        // Load columns so dropdowns are populated even if user goes to settings
+        await loadTableColumns();
+        if (columnMappingReady.value) {
+          currentPage.value = 'invoices';
+          fetchInvoices();
+        }
       }
     } catch (e) {
       console.log('Initial connect deferred to manual submission:', e);

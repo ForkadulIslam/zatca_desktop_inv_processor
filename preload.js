@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chrome: process.versions.chrome,
   // SQL Server IPC methods with dynamic connection string & table name
   testDbConnection: (connString) => ipcRenderer.invoke('sql:test-connection', connString),
+  getTableColumns: (params) => ipcRenderer.invoke('sql:get-table-columns', params),
   getInvoices: (params) => ipcRenderer.invoke('sql:get-invoices', params),
   getBranchInfo: (params) => ipcRenderer.invoke('sql:get-branch-info', params),
   getInvoiceItems: (params) => ipcRenderer.invoke('sql:get-invoice-items', params),

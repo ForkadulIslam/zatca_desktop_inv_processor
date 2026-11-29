@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const config = require('./config');
-const { testConnection, getInvoices, getBranchInfo, getInvoiceItems, updateInvoiceRecord, logInvoiceError } = require('./sqlService');
+const { testConnection, getTableColumns, getInvoices, getBranchInfo, getInvoiceItems, updateInvoiceRecord, logInvoiceError } = require('./sqlService');
 
 // Disable GPU disk cache to eliminate "Unable to move the cache: Access is denied" errors
 app.commandLine.appendSwitch('disable-gpu-cache');
@@ -397,6 +397,7 @@ ipcMain.handle('config:open-folder', () => {
 
 // SQL Server IPC Handlers
 ipcMain.handle('sql:test-connection', (event, connStr) => testConnection(connStr));
+ipcMain.handle('sql:get-table-columns', (event, params) => getTableColumns(params));
 ipcMain.handle('sql:get-invoices', (event, params) => getInvoices(params));
 ipcMain.handle('sql:get-branch-info', (event, params) => getBranchInfo(params));
 ipcMain.handle('sql:get-invoice-items', (event, params) => getInvoiceItems(params));

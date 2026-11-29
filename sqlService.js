@@ -109,6 +109,40 @@ async function testConnection(connectionString) {
 }
 
 /**
+ * Strips a column name to safe characters only: letters, digits, underscores, spaces.
+ * Returns null if the result is empty — used to prevent SQL injection via config values.
+ */
+function sanitizeColumnName(name) {
+  if (!name || typeof name !== 'string') return null;
+  const clean = name.trim().replace(/[^\w\s]/g, '').trim();
+  return clean || null;
+}
+
+/**
+ * Fetches all column names and data types for a given table from INFORMATION_SCHEMA.
+ * Used to populate the column mapping dropdowns in Connection Settings.
+ */
+async function getTableColumns({ connString, tableName } = {}) {
+  const activeConn = connString || config.getConfig().connectionString;
+  const cleanTable = (tableName || '').trim().replace(/[\[\];]/g, '');
+  if (!cleanTable) return { success: false, error: 'Table name is required.', columns: [] };
+
+  const safeTable = cleanTable.replace(/'/g, "''");
+  const query = `
+    SELECT COLUMN_NAME, DATA_TYPE
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_NAME = '${safeTable}'
+    ORDER BY ORDINAL_POSITION
+  `;
+  try {
+    const rows = await querySQL(query, activeConn);
+    return { success: true, columns: rows };
+  } catch (error) {
+    return { success: false, error: error.message, columns: [] };
+  }
+}
+
+/**
  * Normalizes any date string (YYYY-MM-DD or DD/MM/YYYY) to SQL format YYYY-MM-DD
  */
 function normalizeDate(d) {
@@ -125,7 +159,7 @@ function normalizeDate(d) {
  * Fetches branch effective posting date
  */
 async function getBranchInfo({ connString, tableName = 'branch_info', limit = 1 } = {}) {
-  const cleanTable = tableName.trim().replace(/[[\];]/g, '');
+  const cleanTable = tableName.trim().replace(/[\[\];]/g, '');
   try {
     const query = `
       SELECT TOP ${limit}
@@ -153,7 +187,7 @@ async function getInvoices({
   effectiveDate
 } = {}) {
   const activeConn = connString || config.getConfig().connectionString;
-  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[[\];]/g, '');
+  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[\[\];]/g, '');
 
   let targetDate = effectiveDate;
   if (!targetDate) {
@@ -195,18 +229,47 @@ async function getInvoices({
 }
 
 /**
- * Fetches line items for a specific Mdocnum and optional docType.
- * When vatIncludedPrice is true, queries Msaleqty and Mretqty instead of Outqty and Inqty.
- * Formats TrxDate (YYYY-MM-DD), TrxTime (HH:mm:ss), and TrxYear (YYYY) directly in SQL.
+ * Fetches line items for a specific Mdocnum using explicitly configured column names.
+ *
+ * Required params (from Connection Settings config):
+ *   - unitPriceColumn:      e.g. "Munitprice"
+ *   - saleQuantityColumn:   e.g. "Outqty"  or "Msaleqty"
+ *   - returnQuantityColumn: e.g. "Inqty"   or "Mretqty"
+ *
+ * Returns an error if any column mapping is missing.
+ * All three are aliased to UnitPrice / SaleQty / ReturnQty so the
+ * rest of the app never references raw client-specific column names.
+ *
+ * VAT deduction (vatIncludedPrice flag) is intentionally NOT applied here —
+ * it is applied in the payload builder in App.vue after the rows are returned.
  */
-async function getInvoiceItems({ docnum, docType, connString, tableName, vatIncludedPrice } = {}) {
+async function getInvoiceItems({ docnum, docType, connString, tableName, unitPriceColumn, saleQuantityColumn, returnQuantityColumn } = {}) {
   const activeConn = connString || config.getConfig().connectionString;
-  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[[\];]/g, '');
-  const cleanDocnum = String(docnum).replace(/'/g, "''").trim();
+  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[\[\];]/g, '');
+
+  // Resolve from params first, fall back to saved config
+  const cfg = config.getConfig();
+  const priceCol   = sanitizeColumnName(unitPriceColumn    ?? cfg.unitPriceColumn);
+  const saleQtyCol = sanitizeColumnName(saleQuantityColumn ?? cfg.saleQuantityColumn);
+  const retQtyCol  = sanitizeColumnName(returnQuantityColumn ?? cfg.returnQuantityColumn);
+
+  // Hard guard: all three column names must be configured
+  const missing = [
+    !priceCol   && 'Unit Price Column',
+    !saleQtyCol && 'Sale Quantity Column',
+    !retQtyCol  && 'Return Quantity Column'
+  ].filter(Boolean);
+
+  if (missing.length) {
+    return {
+      success: false,
+      error: `Column mapping incomplete. Configure the following in Connection Settings: ${missing.join(', ')}.`,
+      rows: []
+    };
+  }
+
+  const cleanDocnum  = String(docnum).replace(/'/g, "''").trim();
   const cleanDocType = docType ? String(docType).replace(/'/g, "''").trim().toUpperCase() : '';
-  const isVatIncluded = vatIncludedPrice !== undefined
-    ? Boolean(vatIncludedPrice)
-    : Boolean(config.getConfig().vatIncludedPrice);
 
   const typeFilter = cleanDocType
     ? cleanDocType === 'RET'
@@ -214,44 +277,24 @@ async function getInvoiceItems({ docnum, docType, connString, tableName, vatIncl
       : `AND (Mdoctype IS NULL OR UPPER(LTRIM(RTRIM(Mdoctype))) != 'RET')`
     : '';
 
-  // If vatIncludedPrice is enabled, database uses Msaleqty and Mretqty instead of Outqty and Inqty
-  const query = isVatIncluded
-    ? `
-      SELECT 
-        Mitemname,
-        Msaleqty AS Outqty,
-        Mretqty AS Inqty,
-        Msaleqty,
-        Mretqty,
-        Munitprice,
-        Mdoctype,
-        Mrefnumber,
-        Des,
-        remarks,
-        CONVERT(VARCHAR(10), Mtrxdate, 120) AS TrxDate,
-        CONVERT(VARCHAR(8), SYSDATE, 108) AS TrxTime,
-        YEAR(Mtrxdate) AS TrxYear
-      FROM [${activeTable}]
-      WHERE Mdocnum = '${cleanDocnum}'
-        ${typeFilter}
-    `
-    : `
-      SELECT 
-        Mitemname,
-        Outqty,
-        Inqty,
-        Munitprice,
-        Mdoctype,
-        Mrefnumber,
-        Des,
-        remarks,
-        CONVERT(VARCHAR(10), Mtrxdate, 120) AS TrxDate,
-        CONVERT(VARCHAR(8), SYSDATE, 108) AS TrxTime,
-        YEAR(Mtrxdate) AS TrxYear
-      FROM [${activeTable}]
-      WHERE Mdocnum = '${cleanDocnum}'
-        ${typeFilter}
-    `;
+  // Single query with fixed aliases — callers always read r.SaleQty, r.ReturnQty, r.UnitPrice
+  const query = `
+    SELECT
+      Mitemname,
+      [${saleQtyCol}]  AS SaleQty,
+      [${retQtyCol}]   AS ReturnQty,
+      [${priceCol}]    AS UnitPrice,
+      Mdoctype,
+      Mrefnumber,
+      Des,
+      remarks,
+      CONVERT(VARCHAR(10), Mtrxdate, 120) AS TrxDate,
+      CONVERT(VARCHAR(8), GETDATE(), 108) AS TrxTime,
+      YEAR(Mtrxdate)                      AS TrxYear
+    FROM [${activeTable}]
+    WHERE Mdocnum = '${cleanDocnum}'
+      ${typeFilter}
+  `;
 
   try {
     const rows = await querySQL(query, activeConn);
@@ -266,7 +309,7 @@ async function getInvoiceItems({ docnum, docType, connString, tableName, vatIncl
  */
 async function updateInvoiceRecord({ docnum, docType, qrCode, hashKey, connString, tableName } = {}) {
   const activeConn = connString || config.getConfig().connectionString;
-  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[[\];]/g, '');
+  const activeTable = (tableName || config.getConfig().tableName).trim().replace(/[\[\];]/g, '');
   const cleanDocnum = String(docnum).replace(/'/g, "''").trim();
   const cleanQr = String(qrCode || '').replace(/'/g, "''");
   const cleanHash = String(hashKey || '').replace(/'/g, "''");
@@ -324,6 +367,7 @@ async function logInvoiceError({ docnum, docType, branchId, errorLog, connString
 module.exports = {
   querySQL,
   testConnection,
+  getTableColumns,
   getInvoices,
   getBranchInfo,
   getInvoiceItems,
