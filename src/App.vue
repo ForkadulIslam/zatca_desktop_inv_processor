@@ -298,7 +298,7 @@
                 </div>
                 <div class="bg-slate-900/60 p-2 rounded-lg border border-emerald-900/40">
                   <span class="text-slate-400 block text-[10px] uppercase font-semibold">Branch Name</span>
-                  <span class="text-slate-200 font-medium truncate block" :title="branchInfo.branch_name">
+                  <span dir="auto" class="text-slate-200 font-medium truncate block" :title="branchInfo.branch_name">
                     {{ branchInfo.branch_name || '—' }}
                   </span>
                 </div>
@@ -736,13 +736,17 @@
                 </td>
 
                 <!-- 4. MsupcusName -->
-                <td class="py-3.5 px-4 max-w-[240px]">
-                  <div class="flex items-center gap-2">
+                <td class="py-3.5 px-4 max-w-[260px]">
+                  <div class="flex items-center gap-2 min-w-0">
                     <span class="w-6 h-6 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] text-slate-400 font-bold shrink-0">
-                      {{ (inv.MsupcusName || '?').charAt(0).toUpperCase() }}
+                      {{ getCustomerInitial(inv.MsupcusName) }}
                     </span>
-                    <span class="font-medium text-white truncate text-xs" :title="inv.MsupcusName">
-                      {{ inv.MsupcusName || '—' }}
+                    <span
+                      dir="auto"
+                      class="font-medium text-white truncate text-xs min-w-0 flex-1 leading-relaxed"
+                      :title="String(inv.MsupcusName ?? '').trim()"
+                    >
+                      {{ String(inv.MsupcusName ?? '').trim() || '—' }}
                     </span>
                   </div>
                 </td>
@@ -869,8 +873,12 @@
               <span class="text-slate-500 uppercase tracking-wider text-[10px] font-semibold block mb-1">
                 Customer Name (MsupcusName)
               </span>
-              <span class="text-white font-medium text-sm block truncate" :title="selectedInvoice.MsupcusName">
-                {{ selectedInvoice.MsupcusName || '—' }}
+              <span
+                dir="auto"
+                class="text-white font-medium text-sm block break-words leading-relaxed"
+                :title="String(selectedInvoice.MsupcusName ?? '').trim()"
+              >
+                {{ String(selectedInvoice.MsupcusName ?? '').trim() || '—' }}
               </span>
             </div>
             <div
@@ -1602,7 +1610,7 @@ const filteredInvoices = computed(() => {
 
   // Search query filter across all visible fields + type label
   if (!searchQuery.value.trim()) return list;
-  const q = searchQuery.value.toLowerCase();
+  const q = searchQuery.value.trim().toLowerCase();
   return list.filter((row) => {
     const isRet = String(row.Mdoctype || '').trim().toUpperCase() === 'RET';
     const typeLabel = isRet ? 'return sale' : 'sale';
@@ -1611,6 +1619,13 @@ const filteredInvoices = computed(() => {
     );
   });
 });
+
+function getCustomerInitial(name) {
+  const clean = String(name ?? '').trim();
+  if (!clean) return '?';
+  const first = Array.from(clean)[0];
+  return first ? first.toUpperCase() : '?';
+}
 
 function truncate(str, len = 20) {
   if (!str) return '';
@@ -2062,7 +2077,7 @@ async function fetchInvoices() {
         Mdocnum: r.Mdocnum || '',
         MtrxdateA: r.MtrxdateA || '',
         Mdoctype: r.Mdoctype || '',
-        MsupcusName: r.MsupcusName || '',
+        MsupcusName: String(r.MsupcusName ?? '').trim(),
         vatno: r.vatno || '',
         INVOICE_QRCODE: r.INVOICE_QRCODE || '',
         INVOICE_HASHKEY: r.INVOICE_HASHKEY || ''

@@ -18,6 +18,8 @@ function querySQL(query, connectionString) {
 
   return new Promise((resolve, reject) => {
     const psScript = `
+      [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+      $OutputEncoding = [System.Text.Encoding]::UTF8
       $connString = @"
 ${connStr.replace(/"/g, '`"')}
 "@
@@ -53,7 +55,9 @@ ${query.replace(/[`$"]/g, '`$&')}
             }
             $rows += [PSCustomObject]$item
           }
-          $rows | ConvertTo-Json -Compress
+          $json = $rows | ConvertTo-Json -Compress -Depth 5
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+          Write-Output ([System.Convert]::ToBase64String($bytes))
         }
       } catch {
         Write-Error $_.Exception.Message
@@ -67,20 +71,25 @@ ${query.replace(/[`$"]/g, '`$&')}
       '-Command', psScript
     ], { windowsHide: true });
 
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks = [];
+    const stderrChunks = [];
 
-    ps.stdout.on('data', (d) => { stdout += d.toString(); });
-    ps.stderr.on('data', (d) => { stderr += d.toString(); });
+    ps.stdout.on('data', (d) => { stdoutChunks.push(d); });
+    ps.stderr.on('data', (d) => { stderrChunks.push(d); });
 
     ps.on('close', (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+
       if (code !== 0) {
-        return reject(new Error(stderr.trim() || `PowerShell exited with code ${code}`));
+        return reject(new Error(stderr || `PowerShell exited with code ${code}`));
       }
       try {
-        const cleaned = stdout.trim();
-        if (!cleaned) return resolve([]);
-        const parsed = JSON.parse(cleaned);
+        if (!stdout || stdout === '[]') return resolve([]);
+        const jsonStr = (stdout.startsWith('{') || stdout.startsWith('['))
+          ? stdout
+          : Buffer.from(stdout, 'base64').toString('utf8');
+        const parsed = JSON.parse(jsonStr);
         resolve(Array.isArray(parsed) ? parsed : [parsed]);
       } catch (err) {
         reject(new Error(`Failed to parse SQL output as JSON: ${err.message}`));
