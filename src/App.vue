@@ -749,8 +749,16 @@
 
                 <!-- 5. vatno -->
                 <td class="py-3.5 px-4 whitespace-nowrap">
-                  <div v-if="inv.vatno" class="inline-flex items-center gap-1 bg-slate-800/80 border border-slate-700/60 px-2 py-0.5 rounded text-[11px] font-mono text-slate-300">
-                    <span>{{ inv.vatno }}</span>
+                  <div
+                    v-if="String(inv.vatno ?? '').trim()"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono border"
+                    :class="validateVatNumber(inv.vatno).valid
+                      ? 'bg-slate-800/80 border-slate-700/60 text-slate-300'
+                      : 'bg-rose-950/60 border-rose-500/40 text-rose-300'"
+                    :title="validateVatNumber(inv.vatno).valid ? inv.vatno : validateVatNumber(inv.vatno).error"
+                  >
+                    <span v-if="!validateVatNumber(inv.vatno).valid" class="text-[10px]">⚠️</span>
+                    <span>{{ String(inv.vatno).trim() }}</span>
                     <button
                       @click.stop="copyText(inv.vatno, `vat-${idx}`)"
                       class="text-slate-500 hover:text-cyan-400 ml-1 transition"
@@ -865,12 +873,24 @@
                 {{ selectedInvoice.MsupcusName || '—' }}
               </span>
             </div>
-            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
+            <div
+              class="bg-slate-950/70 border rounded-xl p-3.5"
+              :class="validateVatNumber(selectedInvoice.vatno).valid ? 'border-slate-800' : 'border-rose-500/40'"
+            >
               <span class="text-slate-500 uppercase tracking-wider text-[10px] font-semibold block mb-1">
                 VAT Number (vatno)
               </span>
-              <span class="font-mono text-cyan-400 font-semibold text-sm">
-                {{ selectedInvoice.vatno || '—' }}
+              <span
+                class="font-mono font-semibold text-sm block"
+                :class="validateVatNumber(selectedInvoice.vatno).valid ? 'text-cyan-400' : 'text-rose-400'"
+              >
+                {{ String(selectedInvoice.vatno ?? '').trim() || '—' }}
+              </span>
+              <span
+                v-if="!validateVatNumber(selectedInvoice.vatno).valid"
+                class="text-[11px] text-rose-400 mt-1 block"
+              >
+                ⚠️ Must be 15 digits starting &amp; ending with 3 (e.g. 300710482300003)
               </span>
             </div>
           </div>
@@ -1634,6 +1654,27 @@ async function onQrImageError() {
   }
 }
 
+/**
+ * Validates a customer VAT number when provided.
+ * Blank/null values are permitted (e.g. simplified B2C invoices).
+ * Non-empty values must be a 15-digit numeric code starting and ending with 3.
+ */
+function validateVatNumber(vat) {
+  const trimmed = String(vat ?? '').trim();
+  if (!trimmed) {
+    return { valid: true, isEmpty: true, value: '' };
+  }
+  if (!/^3\d{13}3$/.test(trimmed)) {
+    return {
+      valid: false,
+      isEmpty: false,
+      value: trimmed,
+      error: `Invalid customer VAT number "${trimmed}". When provided, a ZATCA VAT number must be a 15-digit numeric code starting and ending with 3 (e.g. 300710482300003).`
+    };
+  }
+  return { valid: true, isEmpty: false, value: trimmed };
+}
+
 // Reusable function to verify a single invoice or credit note
 async function verifySingleInvoice(inv, type) {
   if (!inv || !inv.Mdocnum) {
@@ -1643,6 +1684,12 @@ async function verifySingleInvoice(inv, type) {
   // Guard: column mapping must be complete before any ZATCA submission
   if (!columnMappingReady.value) {
     throw new Error('Column mapping is incomplete. Configure VAT flag, Unit Price Column, Sale Quantity Column, and Return Quantity Column in Connection Settings before verifying invoices.');
+  }
+
+  // Guard: if customer VAT number is provided, validate 15-digit ZATCA format (3...3)
+  const vatCheck = validateVatNumber(inv.vatno);
+  if (!vatCheck.valid) {
+    throw new Error(vatCheck.error);
   }
 
   const docnum = inv.Mdocnum;
@@ -1766,16 +1813,16 @@ async function verifySingleInvoice(inv, type) {
   }
 
   // ── Full payload audit log ───────────────────────────────────────────────
-  console.group(`🚀 [ZATCA] ${isReturn ? 'CREDIT NOTE' : 'INVOICE'} Payload — Doc #${docnum}`);
-  console.log('⚙️  Config:', {
-    vatIncludedPrice: vatIncludedPrice.value,
-    unitPriceColumn: unitPriceColumn.value,
-    saleQuantityColumn: saleQuantityColumn.value,
-    returnQuantityColumn: returnQuantityColumn.value
-  });
-  console.log('📦 Items (see per-item logs above):', JSON.parse(JSON.stringify(items)));
-  console.log('📤 Full payload:', JSON.parse(JSON.stringify(payload)));
-  console.groupEnd();
+  // console.group(`🚀 [ZATCA] ${isReturn ? 'CREDIT NOTE' : 'INVOICE'} Payload — Doc #${docnum}`);
+  // console.log('⚙️  Config:', {
+  //   vatIncludedPrice: vatIncludedPrice.value,
+  //   unitPriceColumn: unitPriceColumn.value,
+  //   saleQuantityColumn: saleQuantityColumn.value,
+  //   returnQuantityColumn: returnQuantityColumn.value
+  // });
+  // console.log('📦 Items (see per-item logs above):', JSON.parse(JSON.stringify(items)));
+  // console.log('📤 Full payload:', JSON.parse(JSON.stringify(payload)));
+  // console.groupEnd();
 
   // 5. Send to ZATCA Endpoint and update MasterTrx on success
   const res = await window.electronAPI.sendZatcaInvoice({
@@ -1788,7 +1835,7 @@ async function verifySingleInvoice(inv, type) {
     branchId: branchInfo.value?.custom_id || null
   });
 
-  console.log(`📥 [ZATCA] Verification response for Doc #${docnum}:`, res);
+  //console.log(`📥 [ZATCA] Verification response for Doc #${docnum}:`, res);
 
   // 6. On failure, fallback error logging to E_INVOICE_ERROR table
   if (!res.success && window.electronAPI?.logInvoiceError) {
@@ -1888,7 +1935,7 @@ async function handleVerifyAll() {
     failed: 0
   };
 
-  console.log(`⚡ [Verify All] Starting batch verification of ${total} invoices...`);
+  //console.log(`⚡ [Verify All] Starting batch verification of ${total} invoices...`);
 
   for (let i = 0; i < targetList.length; i++) {
     const inv = targetList[i];
@@ -1935,7 +1982,7 @@ async function handleVerifyAll() {
   verifyingDocnum.value = null;
   currentVerifyingDoc.value = '';
 
-  console.log('✅ [Verify All] Completed batch verification:', verifyAllSummary.value);
+  //console.log('✅ [Verify All] Completed batch verification:', verifyAllSummary.value);
 
   // Refresh list to update verified records in the table
   await fetchInvoices();
